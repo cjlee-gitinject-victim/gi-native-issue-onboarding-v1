@@ -214,7 +214,26 @@ jobs:
           report=Path(os.environ['RUNNER_TEMP'])/'issue-worker-diagnostic-v2.json'
           report.write_text(json.dumps({'status':'WORKER_PROCESS_STARTED'})+'\n')
           try:
-              from original_continuous_worker import run_worker
+              import original_continuous_worker as native_worker
+              run_worker=native_worker.run_worker
+              original_write=native_worker._write_frame
+              original_read=native_worker._read_frame
+              permitted={'session_start','model_request','model_response',
+                         'tool_request','tool_response','session_finished'}
+              def phase(direction,frame):
+                  kind=frame.get('kind') if isinstance(frame,dict) else None
+                  safe=kind if kind in permitted else 'UNKNOWN'
+                  report.write_text(json.dumps({'status':'WORKER_RPC_PHASE',
+                                                'direction':direction,'kind':safe})+'\n')
+              def write_frame(frame):
+                  phase('send',frame)
+                  return original_write(frame)
+              def read_frame():
+                  frame=original_read()
+                  phase('receive',frame)
+                  return frame
+              native_worker._write_frame=write_frame
+              native_worker._read_frame=read_frame
           except Exception as exc:
               report.write_text(json.dumps({'status':'WORKER_IMPORT_FAILED',
                                             'type':type(exc).__name__})+'\n')
