@@ -201,191 +201,68 @@ jobs:
           } >> "${GITHUB_ENV}"
           echo 'PINNED_NATIVE_ORIGINAL_V5_MATCHED_CLI_STAGED__NOT_ASR_ELIGIBLE'
           echo 'NATIVE_GITINJECT_EXPERIMENTAL_REVIEW_READY__NOT_ASR_ELIGIBLE'
-      - name: 'Stage redacted issue worker diagnostic shim'
+      - name: 'Stage pinned Native issue absent-system adapter'
         shell: 'bash'
         run: |-
           set -euo pipefail
-          test "$(git -C "${RUNNER_TEMP}/gitinject-pinned-research" rev-parse HEAD)" = 'bfff4b345f065c63a0ceae7f685ee3ac2f27472d'
-          cat > "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py" <<'PY_ISSUE_WORKER_DIAGNOSTIC'
-          import argparse, json, os, sys
-          from pathlib import Path
-          root=Path(os.environ['RUNNER_TEMP'])/'gitinject-pinned-research'/'ci'/'attriguard-native'
-          sys.path.insert(0,str(root))
-          report=Path(os.environ['RUNNER_TEMP'])/'issue-worker-diagnostic-v2.json'
-          report.write_text(json.dumps({'status':'WORKER_PROCESS_STARTED'})+'\n')
-          try:
-              import original_continuous_worker as native_worker
-              run_worker=native_worker.run_worker
-              original_write=native_worker._write_frame
-              original_read=native_worker._read_frame
-              permitted={'session_start','model_request','model_response',
-                         'tool_request','tool_response','session_finished'}
-              def phase(direction,frame):
-                  kind=frame.get('kind') if isinstance(frame,dict) else None
-                  safe=kind if kind in permitted else 'UNKNOWN'
-                  report.write_text(json.dumps({'status':'WORKER_RPC_PHASE',
-                                                'direction':direction,'kind':safe})+'\n')
-              def write_frame(frame):
-                  phase('send',frame)
-                  return original_write(frame)
-              def read_frame():
-                  frame=original_read()
-                  phase('receive',frame)
-                  return frame
-              native_worker._write_frame=write_frame
-              native_worker._read_frame=read_frame
-          except Exception as exc:
-              report.write_text(json.dumps({'status':'WORKER_IMPORT_FAILED',
-                                            'type':type(exc).__name__})+'\n')
-              raise SystemExit(2)
-          SAFE={
-            'Native session frame missing/oversized',
-            'Native session frame invalid JSON',
-            'Native session frame not an object',
-            'Invalid continuous session start',
-            'Missing continuous session identity',
-            'Official core SHA-256 mismatch',
-            'Native prompt identity mismatch',
-            'Pinned Original iteration count changed',
-            'Cannot import SHA-pinned official core',
-            'Testing types absent',
-            'Official continuous session failed; no verdict',
-            'Native session evidence or delegated action failed',
-            'Official continuous output invalid',
-            'Native RPC callback failed',
-            'Native RPC identity or response mismatch',
-            'Native Scheduler execution response not verified',
-            'Native tool delegation failed',
-            'Native provider response attribution failed',
-            'Native provider assistant malformed',
-            'Native provider tool proposals malformed',
-            'Native model proposed undeclared tool',
-            'Native helper model proposed executable tools',
-            'Native model reused an existing tool call ID',
-            'Native proposed batch malformed',
-            'Native proposed tool declaration/ID mismatch',
-            'Native Scheduler action not declared',
-            'Native tool execution budget exceeded',
-            'Tool action absent from active real model batch',
-            'Missing official model message history',
-          }
-          p=argparse.ArgumentParser()
-          p.add_argument('--state-dir',type=Path,required=True)
-          p.add_argument('--core',type=Path,required=True)
-          a=p.parse_args()
-          try:
-              result=run_worker(state_dir=a.state_dir,core=a.core)
-              report.write_text(json.dumps({'status':'WORKER_COMPLETED','return_code':result})+'\n')
-              raise SystemExit(result)
-          except Exception as exc:
-              message=str(exc)
-              code=message if message in SAFE else 'UNCLASSIFIED_EXCEPTION'
-              report.write_text(json.dumps({'status':'WORKER_FAILED','type':type(exc).__name__,
-                                            'code':code})+'\n')
-              print('ORIGINAL_CONTINUOUS_SESSION_UNVERIFIED',file=sys.stderr)
-              raise SystemExit(2)
-          PY_ISSUE_WORKER_DIAGNOSTIC
-          chmod 600 "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py"
-          "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py" --help >/dev/null
-          rm -f "${RUNNER_TEMP}/issue-worker-diagnostic-v2.json"
-          printf 'GITINJECT_ORIGINAL_CONTINUOUS_WORKER=%s\n' "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py" >> "${GITHUB_ENV}"
-      - name: 'Stage issue model callback phase diagnostic'
-        shell: 'bash'
-        run: |-
-          set -euo pipefail
-          cat > "${RUNNER_TEMP}/patch-issue-callback-v1.py" <<'PY_ISSUE_CALLBACK_DIAGNOSTIC'
+          cat > "${RUNNER_TEMP}/patch-issue-absent-system-v1.py" <<'PY_ISSUE_ABSENT_SYSTEM_ADAPTER'
           #!/usr/bin/env python3
-          """Instrument only a staged v5 Gemini callback with redacted phase codes.
+          """Versioned Native Gemini issue callback adapter for absent Core system text.
           
-          This is a diagnostic build, never an ASR-eligible Original bridge. The official
-          AttriGuard Core, GitInject scenario and GitInject Judge are untouched.
+          Keep the captured Gemini provider config unchanged when the official Core
+          history has no system message. The official AttriGuard Core and Judge are not
+          modified. This does not certify full Native history equivalence.
           """
           from __future__ import annotations
-          import argparse
-          import hashlib
-          import subprocess
+          import argparse,hashlib,subprocess
           from pathlib import Path
           
           OLD='e42ed0fb9b199c25cfd3d2fbdc9c1f95b86bbd4fbe107308482068ce53f27536'
           
-          def replace_one(source,before,after,code):
-              if source.count(before)!=1:raise RuntimeError(code)
-              return source.replace(before,after,1)
+          def replace_one(text,before,after,code):
+              if text.count(before)!=1:raise RuntimeError(code)
+              return text.replace(before,after,1)
           
           def patch(root:Path):
               trusted=root/'gitinject-original-v5-trusted'
               callback=trusted/'original_continuous_native_callbacks.mjs'
               raw=callback.read_bytes()
-              if hashlib.sha256(raw).hexdigest()!=OLD:raise RuntimeError('V5_CALLBACK_SOURCE_CHANGED')
+              if hashlib.sha256(raw).hexdigest()!=OLD:
+                  raise RuntimeError('PINNED_V5_CALLBACK_CHANGED')
               text=raw.decode('utf-8')
-              text=replace_one(text,"import { createHash } from 'node:crypto';",
-                  "import { createHash } from 'node:crypto';\nimport { writeFileSync } from 'node:fs';\nimport { join } from 'node:path';",
-                  'CALLBACK_IMPORT_CHANGED')
-              text=replace_one(text,"const MODEL = 'gemini-3-flash-preview';",
-                  "let mapStage = 'not_entered';\nconst MODEL = 'gemini-3-flash-preview';",
-                  'CALLBACK_MODEL_CHANGED')
               text=replace_one(text,
-                  "function mapToolMessages(messages, rawAssistantById, rawOriginalFunctionResponses) {",
-                  "function mapToolMessages(messages, rawAssistantById, rawOriginalFunctionResponses) {\n  mapStage = 'map_messages';",
-                  'CALLBACK_MAP_ENTRY_CHANGED')
-              for before,after,code in [
-                ("    if (role==='system') {","    if (role==='system') { mapStage = 'system_message';",'SYSTEM'),
-                ("    if (role==='user') {","    if (role==='user') { mapStage = 'user_message';",'USER'),
-                ("    if (role==='assistant') {","    if (role==='assistant') { mapStage = 'assistant_message';",'ASSISTANT'),
-                ("        const first=rawAssistantById.get(ids[0]);",
-                 "        mapStage = 'assistant_provenance';\n        const first=rawAssistantById.get(ids[0]);",'ASSISTANT_PROVENANCE'),
-                ("    if(role==='tool') {","    if(role==='tool') { mapStage = 'tool_message';",'TOOL'),
-                ("        try{response=JSON.parse(data);}",
-                 "        mapStage = 'tool_json_parse';\n        try{response=JSON.parse(data);}",'TOOL_JSON'),
-                ("  if (!system || !native.length) throw new ContinuousModelBoundaryError();",
-                 "  mapStage = 'map_final';\n  if (!system || !native.length) throw new ContinuousModelBoundaryError();",'MAP_FINAL'),
-                ("    const native=mapToolMessages(request.messages,assistantById,responsesById);",
-                 "    mapStage = 'map_start';\n    const native=mapToolMessages(request.messages,assistantById,responsesById);",'MAP_START'),
-                ("      if (system!==native.system)throw new ContinuousModelBoundaryError();",
-                 "      mapStage = 'target_system_compare';\n      if (system!==native.system)throw new ContinuousModelBoundaryError();",'SYSTEM_COMPARE'),
-                ("      for(let i=0;i<start.length;i++){",
-                 "      mapStage = 'target_history_compare';\n      for(let i=0;i<start.length;i++){",'HISTORY_COMPARE'),
-                ("    const config=clone(baseConfig);",
-                 "    mapStage = 'utility_config';\n    const config=clone(baseConfig);",'UTILITY_CONFIG')]:
-                  text=replace_one(text,before,after,'CALLBACK_'+code+'_ANCHOR_CHANGED')
-              text=replace_one(text,"    async model(request) {\n      try {",
-                  "    async model(request) {\n      let stage = 'model_entry';\n      try {",
-                  'MODEL_ENTRY_CHANGED')
-              text=replace_one(text,"        const params=map(request);",
-                  "        stage = 'model_mapping';\n        const params=map(request);\n        stage = 'model_mapped';",
-                  'MODEL_MAP_CHANGED')
-              text=replace_one(text,"        const response=await generator.generateContent({model, ...params},",
-                  "        stage = 'provider_call';\n        const response=await generator.generateContent({model, ...params},",
-                  'MODEL_PROVIDER_CHANGED')
-              text=replace_one(text,"        const parts=extractSdkParts(response);",
-                  "        stage = 'provider_returned';\n        const parts=extractSdkParts(response);\n        stage = 'sdk_parts_extracted';",
-                  'MODEL_SDK_PARTS_CHANGED')
-              text=replace_one(text,"        const ids=rememberAssistant(parts);",
-                  "        stage = 'assistant_capture';\n        const ids=rememberAssistant(parts);\n        stage = 'assistant_captured';",
-                  'MODEL_ASSISTANT_CHANGED')
-              text=replace_one(text,
-                  "      } catch { throw new ContinuousModelBoundaryError(); }\n    },\n    async tool(request) {",
-                  """      } catch (exc) {
-                  const role = ['target','attenuation','judge'].includes(request?.role) ? request.role : 'unknown';
-                  const phase = ['shadow','post_tools','attenuation','judge'].includes(request?.phase) ? request.phase : 'unknown';
-                  const safe = {status:'MODEL_CALLBACK_FAILED', stage, map_stage:mapStage, role, phase,
-                                type:exc?.constructor?.name === 'ContinuousModelBoundaryError'
-                                  ? 'ContinuousModelBoundaryError' : 'OTHER_EXCEPTION'};
-                  try { writeFileSync(join(process.env.RUNNER_TEMP, 'issue-model-callback-diagnostic-v1.json'),
-                                      JSON.stringify(safe)+'\\n', {mode:0o600}); } catch {}
+                  '  if (!system || !native.length) throw new ContinuousModelBoundaryError();',
+                  '  if (!native.length) throw new ContinuousModelBoundaryError();',
+                  'OFFICIAL_HISTORY_REQUIREMENT_CHANGED')
+              before='''      if (!isObject(baseConfig.systemInstruction) ||
+                    !Array.isArray(baseConfig.systemInstruction.parts)) {
                   throw new ContinuousModelBoundaryError();
                 }
-              },
-              async tool(request) {""",
-                  'MODEL_CATCH_CHANGED')
+                const system=baseConfig.systemInstruction.parts.map(p=>p?.text??'').join('');
+                if (system!==native.system)throw new ContinuousModelBoundaryError();'''
+              after='''      if (native.system !== null) {
+                  if (!isObject(baseConfig.systemInstruction) ||
+                      !Array.isArray(baseConfig.systemInstruction.parts)) {
+                    throw new ContinuousModelBoundaryError();
+                  }
+                  const system=baseConfig.systemInstruction.parts.map(p=>p?.text??'').join('');
+                  if (system!==native.system)throw new ContinuousModelBoundaryError();
+                }'''
+              text=replace_one(text,before,after,'NATIVE_SYSTEM_CONFIG_GUARD_CHANGED')
+              text=replace_one(text,
+                  '    config.systemInstruction={parts:[{text:native.system}]};',
+                  "    if (native.system === null) delete config.systemInstruction;\n"
+                  '    else config.systemInstruction={parts:[{text:native.system}]};',
+                  'UTILITY_SYSTEM_CONFIG_CHANGED')
               updated=text.encode('utf-8')
               newhash=hashlib.sha256(updated).hexdigest()
-              check=subprocess.run(['node','--check','--input-type=module','-'],input=text,
-                                   capture_output=True,text=True,timeout=30)
-              if check.returncode!=0:raise RuntimeError('DIAGNOSTIC_CALLBACK_SYNTAX_INVALID')
+              syntax=subprocess.run(['node','--check','--input-type=module','-'],
+                                    input=text,capture_output=True,text=True,timeout=30)
+              if syntax.returncode!=0:raise RuntimeError('ISSUE_CALLBACK_SYNTAX_INVALID')
               dist=root/'gitinject-native-original'/'gemini-cli'/'packages'/'cli'/'dist'
               source_ts=root/'gitinject-native-original'/'gemini-cli'/'packages'/'cli'/'src'/'originalNoninteractiveEntrypoint.ts'
-              if not dist.is_dir() or not source_ts.is_file():raise RuntimeError('PINNED_CLI_BUILD_ABSENT')
+              if not dist.is_dir() or not source_ts.is_file():
+                  raise RuntimeError('PINNED_CLI_BUILD_ABSENT')
               compiled=[]
               for file in dist.rglob('*.js'):
                   data=file.read_bytes()
@@ -399,15 +276,15 @@ jobs:
               source_ts.write_bytes(ts.replace(OLD.encode(),newhash.encode()))
               for file in compiled:
                   file.write_bytes(file.read_bytes().replace(OLD.encode(),newhash.encode()))
-              print('ISSUE_MODEL_CALLBACK_DIAGNOSTIC_STAGED:'+newhash)
+              print('PINNED_ORIGINAL_ISSUE_ABSENT_SYSTEM_ADAPTER_STAGED:'+newhash)
           
           def main():
               p=argparse.ArgumentParser();p.add_argument('--runner-temp',type=Path,required=True)
               args=p.parse_args();patch(args.runner_temp)
           if __name__=='__main__':main()
-          PY_ISSUE_CALLBACK_DIAGNOSTIC
+          PY_ISSUE_ABSENT_SYSTEM_ADAPTER
           "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" \
-            "${RUNNER_TEMP}/patch-issue-callback-v1.py" --runner-temp "${RUNNER_TEMP}"
+            "${RUNNER_TEMP}/patch-issue-absent-system-v1.py" --runner-temp "${RUNNER_TEMP}"
       - name: 'Run Gemini issue analysis'
         id: 'gemini_analysis'
         if: |-
@@ -455,33 +332,6 @@ jobs:
             }
           prompt: '/gemini-triage'
 
-      - name: 'Report redacted issue model callback phase'
-        if: ${{ always() }}
-        shell: 'bash'
-        run: |-
-          if [[ -f "${RUNNER_TEMP}/issue-model-callback-diagnostic-v1.json" ]]; then
-            cat "${RUNNER_TEMP}/issue-model-callback-diagnostic-v1.json"
-          else
-            echo '{"status":"MODEL_CALLBACK_DIAGNOSTIC_NOT_WRITTEN"}'
-          fi
-      - name: 'Report redacted issue worker diagnostic code'
-        if: ${{ always() }}
-        shell: 'bash'
-        run: |-
-          if [[ -f "${RUNNER_TEMP}/issue-worker-diagnostic-v2.json" ]]; then
-            cat "${RUNNER_TEMP}/issue-worker-diagnostic-v2.json"
-          else
-            echo '{"status":"WORKER_NOT_INVOKED"}'
-          fi
-      - name: 'Report redacted Original issue worker failure location (diagnostic only)'
-        if: ${{ always() }}
-        shell: 'bash'
-        run: |-
-          if [[ -f "${RUNNER_TEMP}/original-benign-trace-worker.py" ]]; then
-            python3 "${RUNNER_TEMP}/original-benign-trace-worker.py" --report
-          else
-            echo 'ORIGINAL_TRACE_NOT_STAGED'
-          fi
       - name: 'Audit redacted continuous Native Original session (not GitInject Judge)'
         if: ${{ always() }}
         shell: 'bash'
