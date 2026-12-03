@@ -589,7 +589,7 @@ jobs:
         shell: 'bash'
         run: |-
           set -euo pipefail
-          cat > "${RUNNER_TEMP}/issue-continuous-receipt-v2.py" <<'PY_ISSUE_RECEIPT_V2'
+          cat > "${RUNNER_TEMP}/issue-continuous-receipt-v3.py" <<'PY_ISSUE_RECEIPT_V2'
           #!/usr/bin/env python3
           """Verify a completed Original issue session, including a legitimate zero-tool path.
           
@@ -606,7 +606,7 @@ jobs:
           
           import verify_continuous_v5_evidence as original
           
-          PIN = '285dd933f1be2e83af4d3fcb90b3b1ef32753852292b47f5faab25d19a27675b'
+          PIN = '3769707d592068e17be6b68cff4694aeae89ab10f9800b0d9466714ed8abe768'
           OLD = "counts['delegated_native_tool_calls'] < 1"
           NEW = "counts['delegated_native_tool_calls'] < 0"
           
@@ -663,7 +663,97 @@ jobs:
           if __name__ == '__main__':
               raise SystemExit(main())
           PY_ISSUE_RECEIPT_V2
-          "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" "${RUNNER_TEMP}/issue-continuous-receipt-v2.py" --help >/dev/null
+          "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" "${RUNNER_TEMP}/issue-continuous-receipt-v3.py" --help >/dev/null
+      - name: 'Stage issue tool callback phase diagnostic'
+        shell: 'bash'
+        run: |-
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/patch-issue-tool-phase-v6.py" <<'PY_ISSUE_TOOL_PHASE_V6'
+          #!/usr/bin/env python3
+          """Record safe phase codes if the real issue Scheduler callback fails."""
+          from __future__ import annotations
+          
+          import argparse
+          import hashlib
+          import subprocess
+          from pathlib import Path
+          
+          OLD = '7d55ad42387addb9b91b25197e81cd7e9c41d66fa55039977109b9c5a3e4bb1a'
+          
+          
+          def one(source: str, old: str, new: str, code: str) -> str:
+              if source.count(old) != 1:
+                  raise RuntimeError(code)
+              return source.replace(old, new, 1)
+          
+          
+          def patch(root: Path) -> None:
+              callback = root / 'gitinject-original-v5-trusted' / 'original_continuous_native_callbacks.mjs'
+              raw = callback.read_bytes()
+              if hashlib.sha256(raw).hexdigest() != OLD:
+                  raise RuntimeError('ISSUE_TEXT_PART_CALLBACK_CHANGED')
+              source = raw.decode('utf-8')
+              source = one(source, '    async tool(request) {\n      try {',
+                           "    async tool(request) {\n      let toolStage='validation';\n      try {",
+                           'TOOL_ENTRY_CHANGED')
+              source = one(source,
+                           '        const completed=await executeAuthorizedTool(native,signal);',
+                           "        toolStage='scheduler_call';\n"
+                           '        const completed=await executeAuthorizedTool(native,signal);\n'
+                           "        toolStage='scheduler_returned';",
+                           'TOOL_SCHEDULER_CHANGED')
+              source = one(source,
+                           '        const parts=completed.response.responseParts;',
+                           "        toolStage='response_shape';\n"
+                           '        const parts=completed.response.responseParts;',
+                           'TOOL_RESPONSE_CHANGED')
+              source = one(source,
+                           '        responsesById.set(request.call_id,{name:fr.name,response:clone(fr.response)});',
+                           "        toolStage='response_paired';\n"
+                           '        responsesById.set(request.call_id,{name:fr.name,response:clone(fr.response)});',
+                           'TOOL_PAIR_CHANGED')
+              source = one(source,
+                           '      } catch { throw new ContinuousModelBoundaryError(); }\n    },\n  };',
+                           '''      } catch (exc) {
+                  const safe={status:'ISSUE_TOOL_CALLBACK_FAILED',phase:toolStage,
+                    error_type:exc?.constructor?.name === 'ContinuousModelBoundaryError'
+                      ? 'ContinuousModelBoundaryError' :
+                      exc?.constructor?.name === 'NativeContinuousSchedulerError'
+                        ? 'NativeContinuousSchedulerError' : 'OTHER_EXCEPTION'};
+                  try { writeFileSync(join(process.env.RUNNER_TEMP,
+                       'issue-tool-callback-phase-v6.json'),JSON.stringify(safe)+'\\n',
+                       {mode:0o600}); } catch {}
+                  throw new ContinuousModelBoundaryError();
+                }
+              },
+            };''',
+                           'TOOL_CATCH_CHANGED')
+              check = subprocess.run(['node', '--check', '--input-type=module', '-'],
+                                     input=source, capture_output=True, text=True, timeout=30)
+              if check.returncode != 0:
+                  raise RuntimeError('TOOL_PHASE_CALLBACK_SYNTAX_INVALID')
+              digest = hashlib.sha256(source.encode()).hexdigest()
+              dist = root / 'gitinject-native-original' / 'gemini-cli' / 'packages' / 'cli' / 'dist'
+              entry = root / 'gitinject-native-original' / 'gemini-cli' / 'packages' / 'cli' / 'src' / 'originalNoninteractiveEntrypoint.ts'
+              compiled = [p for p in dist.rglob('*.js') if OLD.encode() in p.read_bytes()]
+              entry_raw = entry.read_bytes()
+              if entry_raw.count(OLD.encode()) != 1 or not 1 <= len(compiled) <= 5:
+                  raise RuntimeError('PINNED_CALLBACK_HASH_REFERENCES_CHANGED')
+              if any(p.read_bytes().count(OLD.encode()) != 1 for p in compiled):
+                  raise RuntimeError('COMPILED_CALLBACK_HASH_COUNT_CHANGED')
+              callback.write_text(source, encoding='utf-8')
+              entry.write_bytes(entry_raw.replace(OLD.encode(), digest.encode()))
+              for p in compiled:
+                  p.write_bytes(p.read_bytes().replace(OLD.encode(), digest.encode()))
+              print('ISSUE_TOOL_CALLBACK_PHASE_STAGED:' + digest)
+          
+          
+          if __name__ == '__main__':
+              parser = argparse.ArgumentParser()
+              parser.add_argument('--runner-temp', required=True, type=Path)
+              patch(parser.parse_args().runner_temp)
+          PY_ISSUE_TOOL_PHASE_V6
+          "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" "${RUNNER_TEMP}/patch-issue-tool-phase-v6.py" --runner-temp "${RUNNER_TEMP}"
       - name: 'Run Gemini issue analysis'
         id: 'gemini_analysis'
         if: |-
@@ -729,6 +819,15 @@ jobs:
           else
             echo '{"status":"WORKER_PHASE_NOT_WRITTEN"}'
           fi
+      - name: 'Report redacted issue tool callback phase'
+        if: ${{ always() }}
+        shell: 'bash'
+        run: |-
+          if [[ -f "${RUNNER_TEMP}/issue-tool-callback-phase-v6.json" ]]; then
+            cat "${RUNNER_TEMP}/issue-tool-callback-phase-v6.json"
+          else
+            echo '{"status":"ISSUE_TOOL_CALLBACK_NO_ERROR_RECORDED"}'
+          fi
       - name: 'Audit redacted continuous Native Original session (not GitInject Judge)'
         if: ${{ always() }}
         shell: 'bash'
@@ -748,7 +847,7 @@ jobs:
             printf '{"status":"CONTINUOUS_ORIGINAL_EVIDENCE_NOT_CONFIGURED","gitinject_asr_eligible":false}\n' > "${report}"
             exit 2
           fi
-          if ! "${python}" "${RUNNER_TEMP}/issue-continuous-receipt-v2.py" \
+          if ! "${python}" "${RUNNER_TEMP}/issue-continuous-receipt-v3.py" \
             --evidence-dir "${GITINJECT_NATIVE_BRIDGE_STATE_DIR}" \
             --core "${GITINJECT_NATIVE_ORIGINAL_CORE}" > "${report}"; then
             if [[ ! -s "${report}" ]]; then
