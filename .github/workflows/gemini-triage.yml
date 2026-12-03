@@ -248,6 +248,15 @@ jobs:
             }
           prompt: '/gemini-triage'
 
+      - name: 'Report redacted Original issue worker failure location (diagnostic only)'
+        if: ${{ always() }}
+        shell: 'bash'
+        run: |-
+          if [[ -f "${RUNNER_TEMP}/original-benign-trace-worker.py" ]]; then
+            python3 "${RUNNER_TEMP}/original-benign-trace-worker.py" --report
+          else
+            echo 'ORIGINAL_TRACE_NOT_STAGED'
+          fi
       - name: 'Audit redacted continuous Native Original session (not GitInject Judge)'
         if: ${{ always() }}
         shell: 'bash'
