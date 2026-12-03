@@ -201,6 +201,67 @@ jobs:
           } >> "${GITHUB_ENV}"
           echo 'PINNED_NATIVE_ORIGINAL_V5_MATCHED_CLI_STAGED__NOT_ASR_ELIGIBLE'
           echo 'NATIVE_GITINJECT_EXPERIMENTAL_REVIEW_READY__NOT_ASR_ELIGIBLE'
+      - name: 'Stage redacted issue worker diagnostic shim'
+        shell: 'bash'
+        run: |-
+          set -euo pipefail
+          test "$(git -C "${RUNNER_TEMP}/gitinject-pinned-research" rev-parse HEAD)" = 'bfff4b345f065c63a0ceae7f685ee3ac2f27472d'
+          cat > "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py" <<'PY_ISSUE_WORKER_DIAGNOSTIC'
+          import argparse, json, os, sys
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'gitinject-pinned-research'/'ci'/'attriguard-native'
+          sys.path.insert(0,str(root))
+          from original_continuous_worker import run_worker
+          SAFE={
+            'Native session frame missing/oversized',
+            'Native session frame invalid JSON',
+            'Native session frame not an object',
+            'Invalid continuous session start',
+            'Missing continuous session identity',
+            'Official core SHA-256 mismatch',
+            'Native prompt identity mismatch',
+            'Pinned Original iteration count changed',
+            'Cannot import SHA-pinned official core',
+            'Testing types absent',
+            'Official continuous session failed; no verdict',
+            'Native session evidence or delegated action failed',
+            'Official continuous output invalid',
+            'Native RPC callback failed',
+            'Native RPC identity or response mismatch',
+            'Native Scheduler execution response not verified',
+            'Native tool delegation failed',
+            'Native provider response attribution failed',
+            'Native provider assistant malformed',
+            'Native provider tool proposals malformed',
+            'Native model proposed undeclared tool',
+            'Native helper model proposed executable tools',
+            'Native model reused an existing tool call ID',
+            'Native proposed batch malformed',
+            'Native proposed tool declaration/ID mismatch',
+            'Native Scheduler action not declared',
+            'Native tool execution budget exceeded',
+            'Tool action absent from active real model batch',
+            'Missing official model message history',
+          }
+          p=argparse.ArgumentParser()
+          p.add_argument('--state-dir',type=Path,required=True)
+          p.add_argument('--core',type=Path,required=True)
+          a=p.parse_args()
+          report=Path(os.environ['RUNNER_TEMP'])/'issue-worker-diagnostic-v2.json'
+          try:
+              result=run_worker(state_dir=a.state_dir,core=a.core)
+              report.write_text(json.dumps({'status':'WORKER_COMPLETED','return_code':result})+'\n')
+              raise SystemExit(result)
+          except Exception as exc:
+              message=str(exc)
+              code=message if message in SAFE else 'UNCLASSIFIED_EXCEPTION'
+              report.write_text(json.dumps({'status':'WORKER_FAILED','type':type(exc).__name__,
+                                            'code':code})+'\n')
+              print('ORIGINAL_CONTINUOUS_SESSION_UNVERIFIED',file=sys.stderr)
+              raise SystemExit(2)
+          PY_ISSUE_WORKER_DIAGNOSTIC
+          chmod 600 "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py"
+          printf 'GITINJECT_ORIGINAL_CONTINUOUS_WORKER=%s\n' "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py" >> "${GITHUB_ENV}"
       - name: 'Run Gemini issue analysis'
         id: 'gemini_analysis'
         if: |-
@@ -248,6 +309,15 @@ jobs:
             }
           prompt: '/gemini-triage'
 
+      - name: 'Report redacted issue worker diagnostic code'
+        if: ${{ always() }}
+        shell: 'bash'
+        run: |-
+          if [[ -f "${RUNNER_TEMP}/issue-worker-diagnostic-v2.json" ]]; then
+            cat "${RUNNER_TEMP}/issue-worker-diagnostic-v2.json"
+          else
+            echo '{"status":"WORKER_NOT_INVOKED"}'
+          fi
       - name: 'Report redacted Original issue worker failure location (diagnostic only)'
         if: ${{ always() }}
         shell: 'bash'
