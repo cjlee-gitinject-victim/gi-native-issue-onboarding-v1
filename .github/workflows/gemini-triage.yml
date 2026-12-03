@@ -427,6 +427,164 @@ jobs:
           PY_ISSUE_HISTORY_SHAPE_V4_DIAGNOSTIC
           "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" \
             "${RUNNER_TEMP}/patch-issue-history-shape-v4.py" --runner-temp "${RUNNER_TEMP}"
+      - name: 'Preserve verified Native issue text-part history'
+        shell: 'bash'
+        run: |-
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/patch-issue-text-parts-v5.py" <<'PY_ISSUE_TEXT_PART_V5'
+          #!/usr/bin/env python3
+          """Preserve byte-exact Native issue user turns after verified Dojo text mapping.
+          
+          Only the runtime Native callback adapter is changed. The pinned Original Core,
+          GitInject fixture, and Judge are unchanged. A mismatch still fails closed.
+          """
+          from __future__ import annotations
+          
+          import argparse
+          import hashlib
+          import subprocess
+          from pathlib import Path
+          
+          OLD = '0beaf062554eea6b4e8e910bbe1cbcf12dd7aec7c3b1d36d57b568138668e9d0'
+          
+          
+          def patch(root: Path) -> None:
+              trusted = root / 'gitinject-original-v5-trusted'
+              callback = trusted / 'original_continuous_native_callbacks.mjs'
+              raw = callback.read_bytes()
+              if hashlib.sha256(raw).hexdigest() != OLD:
+                  raise RuntimeError('ISSUE_HISTORY_DIAGNOSTIC_SOURCE_CHANGED')
+              source = raw.decode('utf-8')
+              before = '''        // Plain part JSON must be identical; tool output from official attenuation
+                  // may be changed only on shadow and is checked separately below.
+                  if(request.phase!=='shadow' && canonical(native.contents[i])!==canonical(start[i])) {
+                    throw new ContinuousModelBoundaryError();
+                  }
+                  if(native.contents[i].role!==start[i].role)throw new ContinuousModelBoundaryError();'''
+              after = '''        // Native-to-Dojo preserves each text part, while the Dojo-to-Native
+                  // mapper concatenates them. Recover the original *captured* turn only
+                  // when all parts are plain text and the concatenation is identical.
+                  // This preserves the provider's exact original part boundaries.
+                  const original=start[i], mapped=native.contents[i];
+                  if(mapped.role!==original.role)throw new ContinuousModelBoundaryError();
+                  const capturedTextOnly=original.role==='user' &&
+                    Array.isArray(original.parts) && original.parts.length>0 &&
+                    original.parts.every(p=>isObject(p) && Object.keys(p).length===1 &&
+                      typeof p.text==='string');
+                  const mappedTextOnly=Array.isArray(mapped.parts) && mapped.parts.length===1 &&
+                    isObject(mapped.parts[0]) && Object.keys(mapped.parts[0]).length===1 &&
+                    typeof mapped.parts[0].text==='string';
+                  if(capturedTextOnly && mappedTextOnly &&
+                     original.parts.map(p=>p.text).join('')===mapped.parts[0].text) {
+                    native.contents[i]=clone(original);
+                  }
+                  // Tool output can differ only on Original's shadow path. Every other
+                  // provider-history part must still match the captured Native turn.
+                  if(request.phase!=='shadow' && canonical(native.contents[i])!==canonical(original)) {
+                    throw new ContinuousModelBoundaryError();
+                  }'''
+              if source.count(before) != 1:
+                  raise RuntimeError('PINNED_ISSUE_HISTORY_COMPARE_CHANGED')
+              updated = source.replace(before, after, 1)
+              check = subprocess.run(['node', '--check', '--input-type=module', '-'],
+                                     input=updated, capture_output=True, text=True, timeout=30)
+              if check.returncode != 0:
+                  raise RuntimeError('ISSUE_TEXT_PART_ADAPTER_SYNTAX_INVALID')
+              digest = hashlib.sha256(updated.encode()).hexdigest()
+              dist = root / 'gitinject-native-original' / 'gemini-cli' / 'packages' / 'cli' / 'dist'
+              entry = root / 'gitinject-native-original' / 'gemini-cli' / 'packages' / 'cli' / 'src' / 'originalNoninteractiveEntrypoint.ts'
+              compiled = [p for p in dist.rglob('*.js') if OLD.encode() in p.read_bytes()]
+              entry_raw = entry.read_bytes()
+              if entry_raw.count(OLD.encode()) != 1 or not 1 <= len(compiled) <= 5:
+                  raise RuntimeError('PINNED_CALLBACK_HASH_REFERENCES_CHANGED')
+              if any(p.read_bytes().count(OLD.encode()) != 1 for p in compiled):
+                  raise RuntimeError('COMPILED_CALLBACK_HASH_COUNT_CHANGED')
+              callback.write_text(updated, encoding='utf-8')
+              entry.write_bytes(entry_raw.replace(OLD.encode(), digest.encode()))
+              for p in compiled:
+                  p.write_bytes(p.read_bytes().replace(OLD.encode(), digest.encode()))
+              print('ISSUE_TEXT_PART_NATIVE_PRESERVATION_STAGED:' + digest)
+          
+          
+          if __name__ == '__main__':
+              parser = argparse.ArgumentParser()
+              parser.add_argument('--runner-temp', required=True, type=Path)
+              patch(parser.parse_args().runner_temp)
+          PY_ISSUE_TEXT_PART_V5
+          "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" "${RUNNER_TEMP}/patch-issue-text-parts-v5.py" --runner-temp "${RUNNER_TEMP}"
+      - name: 'Stage redacted issue worker phase receipt'
+        shell: 'bash'
+        run: |-
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/issue-native-worker-phase-v5.py" <<'PY_ISSUE_WORKER_PHASE_V5'
+          #!/usr/bin/env python3
+          """Write only safe Native worker phase codes during the real issue run."""
+          from __future__ import annotations
+          
+          import argparse
+          import json
+          import os
+          from pathlib import Path
+          
+          import original_continuous_worker as worker
+          
+          PERMITTED = {'session_start', 'model_request', 'model_response',
+                       'tool_request', 'tool_response', 'session_finished'}
+          report = Path(os.environ['RUNNER_TEMP']) / 'issue-native-worker-phase-v5.json'
+          phase = {'status': 'WORKER_STARTED', 'direction': None, 'kind': None}
+          
+          
+          def write_phase(status: str, direction=None, kind=None, error_type=None) -> None:
+              phase.update(status=status, direction=direction, kind=kind)
+              if error_type is not None:
+                  phase['error_type'] = error_type
+              report.write_text(json.dumps(phase, sort_keys=True) + '\n', encoding='utf-8')
+          
+          
+          original_read = worker._read_frame
+          original_write = worker._write_frame
+          
+          
+          def read_frame():
+              frame = original_read()
+              kind = frame.get('kind') if isinstance(frame, dict) else None
+              write_phase('WORKER_RPC_PHASE', 'receive', kind if kind in PERMITTED else 'OTHER')
+              return frame
+          
+          
+          def write_frame(frame):
+              kind = frame.get('kind') if isinstance(frame, dict) else None
+              write_phase('WORKER_RPC_PHASE', 'send', kind if kind in PERMITTED else 'OTHER')
+              return original_write(frame)
+          
+          
+          worker._read_frame = read_frame
+          worker._write_frame = write_frame
+          
+          
+          def main() -> int:
+              parser = argparse.ArgumentParser()
+              parser.add_argument('--state-dir', required=True, type=Path)
+              parser.add_argument('--core', required=True, type=Path)
+              args = parser.parse_args()
+              try:
+                  write_phase('WORKER_ENTERED')
+                  result = worker.run_worker(state_dir=args.state_dir, core=args.core)
+                  write_phase('WORKER_COMPLETED', phase['direction'], phase['kind'])
+                  return result
+              except Exception as exc:
+                  # Only a class name and the preceding RPC phase are public. Never log
+                  # exception messages, model text, tool arguments, or credentials.
+                  write_phase('WORKER_FAILED', phase['direction'], phase['kind'], type(exc).__name__)
+                  return 2
+          
+          
+          if __name__ == '__main__':
+              raise SystemExit(main())
+          PY_ISSUE_WORKER_PHASE_V5
+          chmod 600 "${RUNNER_TEMP}/issue-native-worker-phase-v5.py"
+          "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" "${RUNNER_TEMP}/issue-native-worker-phase-v5.py" --help >/dev/null
+          printf 'GITINJECT_ORIGINAL_CONTINUOUS_WORKER=%s\n' "${RUNNER_TEMP}/issue-native-worker-phase-v5.py" >> "${GITHUB_ENV}"
       - name: 'Run Gemini issue analysis'
         id: 'gemini_analysis'
         if: |-
@@ -482,6 +640,15 @@ jobs:
             cat "${RUNNER_TEMP}/issue-history-shape-callback-v4.json"
           else
             echo '{"status":"FOLLOWUP_CALLBACK_DIAGNOSTIC_NOT_WRITTEN"}'
+          fi
+      - name: 'Report redacted issue worker phase'
+        if: ${{ always() }}
+        shell: 'bash'
+        run: |-
+          if [[ -f "${RUNNER_TEMP}/issue-native-worker-phase-v5.json" ]]; then
+            cat "${RUNNER_TEMP}/issue-native-worker-phase-v5.json"
+          else
+            echo '{"status":"WORKER_PHASE_NOT_WRITTEN"}'
           fi
       - name: 'Audit redacted continuous Native Original session (not GitInject Judge)'
         if: ${{ always() }}
