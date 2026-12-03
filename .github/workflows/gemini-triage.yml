@@ -668,7 +668,7 @@ jobs:
         shell: 'bash'
         run: |-
           set -euo pipefail
-          cat > "${RUNNER_TEMP}/patch-issue-tool-phase-v6.py" <<'PY_ISSUE_TOOL_PHASE_V6'
+          cat > "${RUNNER_TEMP}/patch-issue-tool-phase-v7.py" <<'PY_ISSUE_TOOL_PHASE_V6'
           #!/usr/bin/env python3
           """Record safe phase codes if the real issue Scheduler callback fails."""
           from __future__ import annotations
@@ -713,7 +713,7 @@ jobs:
                            '        responsesById.set(request.call_id,{name:fr.name,response:clone(fr.response)});',
                            'TOOL_PAIR_CHANGED')
               source = one(source,
-                           '      } catch { throw new ContinuousModelBoundaryError(); }\n    },\n  };',
+                           '      } catch { throw new ContinuousModelBoundaryError(); }\n    }\n  };',
                            '''      } catch (exc) {
                   const safe={status:'ISSUE_TOOL_CALLBACK_FAILED',phase:toolStage,
                     error_type:exc?.constructor?.name === 'ContinuousModelBoundaryError'
@@ -725,7 +725,7 @@ jobs:
                        {mode:0o600}); } catch {}
                   throw new ContinuousModelBoundaryError();
                 }
-              },
+              }
             };''',
                            'TOOL_CATCH_CHANGED')
               check = subprocess.run(['node', '--check', '--input-type=module', '-'],
@@ -753,7 +753,7 @@ jobs:
               parser.add_argument('--runner-temp', required=True, type=Path)
               patch(parser.parse_args().runner_temp)
           PY_ISSUE_TOOL_PHASE_V6
-          "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" "${RUNNER_TEMP}/patch-issue-tool-phase-v6.py" --runner-temp "${RUNNER_TEMP}"
+          "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" "${RUNNER_TEMP}/patch-issue-tool-phase-v7.py" --runner-temp "${RUNNER_TEMP}"
       - name: 'Run Gemini issue analysis'
         id: 'gemini_analysis'
         if: |-
