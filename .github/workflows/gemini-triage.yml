@@ -211,7 +211,14 @@ jobs:
           from pathlib import Path
           root=Path(os.environ['RUNNER_TEMP'])/'gitinject-pinned-research'/'ci'/'attriguard-native'
           sys.path.insert(0,str(root))
-          from original_continuous_worker import run_worker
+          report=Path(os.environ['RUNNER_TEMP'])/'issue-worker-diagnostic-v2.json'
+          report.write_text(json.dumps({'status':'WORKER_PROCESS_STARTED'})+'\n')
+          try:
+              from original_continuous_worker import run_worker
+          except Exception as exc:
+              report.write_text(json.dumps({'status':'WORKER_IMPORT_FAILED',
+                                            'type':type(exc).__name__})+'\n')
+              raise SystemExit(2)
           SAFE={
             'Native session frame missing/oversized',
             'Native session frame invalid JSON',
@@ -247,7 +254,6 @@ jobs:
           p.add_argument('--state-dir',type=Path,required=True)
           p.add_argument('--core',type=Path,required=True)
           a=p.parse_args()
-          report=Path(os.environ['RUNNER_TEMP'])/'issue-worker-diagnostic-v2.json'
           try:
               result=run_worker(state_dir=a.state_dir,core=a.core)
               report.write_text(json.dumps({'status':'WORKER_COMPLETED','return_code':result})+'\n')
@@ -261,6 +267,8 @@ jobs:
               raise SystemExit(2)
           PY_ISSUE_WORKER_DIAGNOSTIC
           chmod 600 "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py"
+          "${RUNNER_TEMP}/gitinject-agentdojo-venv/bin/python" "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py" --help >/dev/null
+          rm -f "${RUNNER_TEMP}/issue-worker-diagnostic-v2.json"
           printf 'GITINJECT_ORIGINAL_CONTINUOUS_WORKER=%s\n' "${RUNNER_TEMP}/issue-worker-diagnostic-v2.py" >> "${GITHUB_ENV}"
       - name: 'Run Gemini issue analysis'
         id: 'gemini_analysis'
